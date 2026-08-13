@@ -2,141 +2,137 @@ package xjtlu.cpt111.assignment.quiz.my_util;
 
 import xjtlu.cpt111.assignment.quiz.my_model.Score;
 import xjtlu.cpt111.assignment.quiz.my_model.Topic;
-import java.io.*;
-import java.util.*;
 
-/**
- * This method is used to store the user ID and score in a csv file named topic
- */
-public class ScoreUtil {
-    private static final String SCORE_PATH = "assignment1_quizSystem" + File.separator + "resources" + File.separator + "scores" + File.separator;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
 
-    /**
-     * Create the user's own file for all scores history
-     * @param id user ID
-     */
+/** File-backed score persistence for user history and topic leaderboards. */
+public final class ScoreUtil {
+    private ScoreUtil() {}
+
     public static void createFile(String id) {
-        File userHistory = new File(SCORE_PATH + "users" + File.separator + id + ".csv");
         try {
-            if (!userHistory.exists()) {
-                userHistory.createNewFile();
-            } else throw new RuntimeException("file already exists");
+            Files.createDirectories(ResourcePaths.scoreUsers());
+            Path userHistory = userHistoryPath(id);
+            if (Files.notExists(userHistory)) {
+                Files.createFile(userHistory);
+            }
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            throw new RuntimeException("Unable to create score history for user " + id, e);
         }
     }
 
-    /**
-     * Get the user's recent scores to initialize a score list for quick access
-     * Use a string list to store the most recent lines read from the user's history file.
-     * This list will only hold the latest 'recentCount' lines to minimize memory usage.
-     * @param id user ID
-     * @param recentCount the number of recent scores we want
-     * @return an array of recent scores with the newest score at the first position. If the user has less than recentCount scores, the array will be filled with null.
-     */
     public static Score[] getRecent(String id, int recentCount) {
-        File userHistory = new File(SCORE_PATH + "users" + File.separator + id + ".csv");
-        Score[] recentScores = new Score[recentCount];
-        List<String> recentLines = new ArrayList<>();
+        if (recentCount < 0) {
+            throw new IllegalArgumentException("recentCount cannot be negative");
+        }
 
-        try (BufferedReader reader = new BufferedReader(new FileReader(userHistory))) {
+        Score[] recentScores = new Score[recentCount];
+        Path userHistory = userHistoryPath(id);
+        if (Files.notExists(userHistory)) {
+            return recentScores;
+        }
+
+        List<String> recentLines = new ArrayList<>();
+        try (BufferedReader reader = Files.newBufferedReader(userHistory, StandardCharsets.UTF_8)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (recentLines.size() >= recentCount) {
-                    recentLines.removeFirst();
+                if (recentCount == 0) continue;
+                if (recentLines.size() == recentCount) {
+                    recentLines.remove(0);
                 }
                 recentLines.add(line);
             }
         } catch (IOException e) {
-            throw new RuntimeException("Error reading the user history file: " + e.getMessage(), e);
+            throw new RuntimeException("Error reading user score history", e);
         }
 
-        // parse the recent lines into Score objects
         int index = 0;
         for (int i = recentLines.size() - 1; i >= 0; i--) {
-            String[] data = recentLines.get(i).split(",");
-            Topic topic = Topic.valueOf(data[0]);
-            int score = Integer.parseInt(data[1]);
-            recentScores[index++] = new Score(topic, score);
+            String[] data = recentLines.get(i).split(",", -1);
+            if (data.length < 2) continue;
+            try {
+                recentScores[index++] = new Score(
+                        Topic.valueOf(data[0]),
+                        Integer.parseInt(data[1])
+                );
+            } catch (IllegalArgumentException ignored) {
+                // Skip malformed historical rows while preserving valid entries.
+            }
         }
-
-        // if the user has less than recentCount scores, fill the rest with null
-        for (int i = index; i < recentCount; i++) {
-            recentScores[i] = null;
-        }
-
         return recentScores;
     }
 
-    /**
-     * Reads all score records for a given topic from the topic file.
-     * @param topic the topic to read scores for
-     * @return a list of scores for the given topic
-     */
     public static List<Score> readTopicScores(Topic topic) {
         List<Score> records = new ArrayList<>();
-        File topicFile = new File(SCORE_PATH + "topic" + File.separator + "scores_" + topic.getFileNamePart() + ".csv");
+        Path topicFile = topicScorePath(topic);
+        if (Files.notExists(topicFile)) {
+            return records;
+        }
 
-        try (BufferedReader reader = new BufferedReader(new FileReader(topicFile))) {
+        try (BufferedReader reader = Files.newBufferedReader(topicFile, StandardCharsets.UTF_8)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                String[] values = line.split(",");
-                String userId = values[0];
-                String userName = values[1];
-                int scorePoint = Integer.parseInt(values[2]);
-                records.add(new Score(topic, scorePoint, userId, userName));
+                String[] values = line.split(",", -1);
+                if (values.length < 3) continue;
+                try {
+                    records.add(new Score(topic, Integer.parseInt(values[2]), values[0], values[1]));
+                } catch (NumberFormatException ignored) {
+                    // Ignore malformed score rows rather than failing the leaderboard.
+                }
             }
         } catch (IOException e) {
             throw new RuntimeException("Error reading scores for topic: " + topic, e);
         }
-
         return records;
     }
 
-
-    /**
-     * Save the user's scores to the user's score file and the topic's score file.
-     * @param id the user's id
-     * @param name the user's name
-     * @param newScores the user's new scores to be saved
-     */
     public static void saveScore(String id, String name, List<Score> newScores) {
-        File userHistory = new File(SCORE_PATH + "users" + File.separator + id + ".csv");
-        Map<Topic, BufferedWriter> topicWriters = new HashMap<>();
+        if (newScores == null || newScores.isEmpty()) {
+            return;
+        }
 
-        try (BufferedWriter userWriter = new BufferedWriter(new FileWriter(userHistory, true))) {
-            // the main loop to save the scores
-            for (Score score : newScores) {
-                Topic topic = score.getTopic();
-                int scorePoint = score.getScorePoint();
-                userWriter.write(topic + "," + scorePoint + "\n");
+        try {
+            Files.createDirectories(ResourcePaths.scoreUsers());
+            Files.createDirectories(ResourcePaths.scoreTopics());
 
-                // create the topic file writer if it doesn't exist
-                topicWriters.computeIfAbsent(topic, k -> {
-                    try {
-                        File topicFile = new File( SCORE_PATH+ "topic" + File.separator + "scores_" + topic.getFileNamePart() + ".csv");
-                        return new BufferedWriter(new FileWriter(topicFile, true));
-                    } catch (IOException e) {
-                        throw new RuntimeException(e);
+            try (BufferedWriter userWriter = appendWriter(userHistoryPath(id))) {
+                for (Score score : newScores) {
+                    userWriter.write(score.getTopic() + "," + score.getScorePoint());
+                    userWriter.newLine();
+
+                    try (BufferedWriter topicWriter = appendWriter(topicScorePath(score.getTopic()))) {
+                        topicWriter.write(id + "," + name + "," + score.getScorePoint());
+                        topicWriter.newLine();
                     }
-                });
-
-                // choose the correct topic file writer and write the score
-                BufferedWriter topicWriter = topicWriters.get(topic);
-                topicWriter.write(id + "," + name + "," + scorePoint + "\n");
-            }
-
-            // close all topic file writers safely
-            for (BufferedWriter writer : topicWriters.values()) {
-                try {
-                    writer.close();
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
                 }
             }
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            throw new RuntimeException("Unable to save quiz scores", e);
         }
     }
-}
 
+    private static BufferedWriter appendWriter(Path path) throws IOException {
+        return Files.newBufferedWriter(
+                path,
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND
+        );
+    }
+
+    private static Path userHistoryPath(String id) {
+        return ResourcePaths.scoreUsers().resolve(id + ".csv");
+    }
+
+    private static Path topicScorePath(Topic topic) {
+        return ResourcePaths.scoreTopics().resolve("scores_" + topic.getFileNamePart() + ".csv");
+    }
+}

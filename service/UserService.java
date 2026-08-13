@@ -6,71 +6,67 @@ import xjtlu.cpt111.assignment.quiz.my_model.User;
 import xjtlu.cpt111.assignment.quiz.my_util.ScoreUtil;
 import java.util.*;
 
-public class UserService {
+/** In-memory session state backed by score persistence. */
+public final class UserService {
+    private static final int RECENT_SCORE_COUNT = 3;
+    private static final Object SHUTDOWN_HOOK_LOCK = new Object();
+
     private static User currentUser;
     private static int[] records;
     private static Score[] recentScores;
     private static List<Score> newScores;
     private static LeaderboardService leaderboardData;
+    private static boolean shutdownHookRegistered;
 
-    /**
-     * Log in the user and initialize the user's state.
-     * @param user the user to log in
-     */
+    private UserService() {}
+
     public static void login(User user) {
         currentUser = user;
         newScores = new ArrayList<>();
+        recentScores = ScoreUtil.getRecent(currentUser.getId(), RECENT_SCORE_COUNT);
 
-        // Initialize the user's recent scores
-        String userId = currentUser.getId();
-        recentScores = ScoreUtil.getRecent(userId, 3);
-
-        // Initialize the leaderboard data if it doesn't exist
         if (leaderboardData == null) {
             leaderboardData = new LeaderboardService();
         }
-        records = leaderboardData.getRecords(userId);
-
-        // Register a shutdown hook to ensure scores are saved
-        Runtime.getRuntime().addShutdownHook(new Thread(UserService::saveScoresOnExit));
+        records = leaderboardData.getRecords(currentUser.getId());
+        registerShutdownHookOnce();
     }
 
-    /**
-     * Log out the user without saving scores (delegates to saveScoresOnExit for saving).
-     */
     public static void logout() {
-        saveScoresOnExit(); // Save scores if not already saved
+        saveScoresOnExit();
         currentUser = null;
         records = null;
         newScores = null;
         recentScores = null;
     }
 
-    /**
-     * Save the user's score when the program exits or user logs out.
-     */
-    private static synchronized void saveScoresOnExit() {
-        if (newScores != null && currentUser != null) { // Ensure saveScore is called only once
-            ScoreUtil.saveScore(currentUser.getId(), currentUser.getName(), newScores);
-            newScores = null;
+    private static void registerShutdownHookOnce() {
+        synchronized (SHUTDOWN_HOOK_LOCK) {
+            if (!shutdownHookRegistered) {
+                Runtime.getRuntime().addShutdownHook(new Thread(UserService::saveScoresOnExit));
+                shutdownHookRegistered = true;
+            }
         }
     }
 
-    /**
-     * Save the user's score in the memory and update the leaderboard if necessary.
-     * @param topic the topic of the quiz
-     * @param scorePoint the score point of the quiz
-     * @return true if the score is higher than the previous record, false otherwise
-     */
+    private static synchronized void saveScoresOnExit() {
+        if (newScores != null && currentUser != null && !newScores.isEmpty()) {
+            ScoreUtil.saveScore(currentUser.getId(), currentUser.getName(), newScores);
+            newScores.clear();
+        }
+    }
+
     public static boolean quickSave(Topic topic, int scorePoint) {
+        ensureLoggedIn();
         Score score = new Score(topic, scorePoint, currentUser.getId(), currentUser.getName());
         newScores.add(score);
 
-        // Shift the recent scores to the right and add the new score to the first position
         for (int i = recentScores.length - 1; i > 0; i--) {
             recentScores[i] = recentScores[i - 1];
         }
-        recentScores[0] = score;
+        if (recentScores.length > 0) {
+            recentScores[0] = score;
+        }
 
         if (scorePoint > records[topic.ordinal()]) {
             records[topic.ordinal()] = scorePoint;
@@ -81,16 +77,22 @@ public class UserService {
     }
 
     public static Score[] getRecentScores() {
-        return recentScores;
+        ensureLoggedIn();
+        return recentScores.clone();
     }
 
     public static TreeMap<Integer, List<Score>> getLeaderboard(Topic topic) {
+        ensureLoggedIn();
         return leaderboardData.getTopicLeaderboard(topic);
     }
 
     public static User getCurrentUser() {
         return currentUser;
     }
+
+    private static void ensureLoggedIn() {
+        if (currentUser == null || newScores == null || recentScores == null || records == null) {
+            throw new IllegalStateException("No user is currently logged in.");
+        }
+    }
 }
-
-
