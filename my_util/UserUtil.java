@@ -3,114 +3,91 @@ package xjtlu.cpt111.assignment.quiz.my_util;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
-import java.util.Scanner;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Scanner;
 
-public class UserUtil {
-    private static final String REGISTRY_PATH = "assignment1_quizSystem" + File.separator + "resources" + File.separator + "users.csv";
+/** CSV-backed user registry utilities. */
+public final class UserUtil {
+    private static final int MAX_ID_LENGTH = 10;
 
-    /**
-     * Get a scanner for reading the users.csv file
-     * @return a scanner for reading the users.csv file
-     */
-    private static Scanner getUserData() {
-        File userfile = new File(REGISTRY_PATH);
+    private UserUtil() {}
+
+    private static File registryFile() {
+        Path registry = ResourcePaths.userRegistry();
         try {
-            return new Scanner(userfile);
+            Path parent = registry.getParent();
+            if (parent != null) Files.createDirectories(parent);
+            if (Files.notExists(registry)) Files.createFile(registry);
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            throw new RuntimeException("Unable to initialize user registry", e);
+        }
+        return registry.toFile();
+    }
+
+    private static Scanner getUserData() {
+        try {
+            return new Scanner(registryFile());
+        } catch (IOException e) {
+            throw new RuntimeException("Unable to read user registry", e);
         }
     }
 
-    /**
-     * Check if the given id and password match a user in the users.csv file
-     * @param id user id
-     * @param password user password
-     * @return true if the given id and password match a user in the users.csv file, false otherwise
-     */
     public static boolean isValidUser(String id, String password) {
+        if (id == null || password == null) return false;
         try (Scanner scanner = getUserData()) {
-            while (scanner.hasNext()) {
-                String line = scanner.nextLine();
-                String[] cols = line.split(",");
-                if (cols[0].equals(id) && cols[2].equals(password)) return true;
+            while (scanner.hasNextLine()) {
+                String[] cols = scanner.nextLine().split(",", -1);
+                if (cols.length >= 3 && cols[0].equals(id) && cols[2].equals(password)) return true;
             }
+        }
+        return false;
+    }
+
+    public static String getUserName(String id) {
+        if (id == null) return null;
+        try (Scanner scanner = getUserData()) {
+            while (scanner.hasNextLine()) {
+                String[] cols = scanner.nextLine().split(",", -1);
+                if (cols.length >= 2 && cols[0].equals(id)) return cols[1];
+            }
+        }
+        return null;
+    }
+
+    public static boolean isValidID(String id) {
+        if (!hasValidIdFormat(id)) return false;
+        try (Scanner scanner = getUserData()) {
+            while (scanner.hasNextLine()) {
+                String[] cols = scanner.nextLine().split(",", -1);
+                if (cols.length > 0 && cols[0].equals(id)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasValidIdFormat(String id) {
+        if (id == null || id.trim().isEmpty() || id.length() > MAX_ID_LENGTH) return false;
+        if (id.matches(".*[/\\\\:*?<>|,].*")) return false;
+        try {
+            Paths.get(id + ".csv");
+            return true;
+        } catch (InvalidPathException e) {
             return false;
         }
     }
 
-    /**
-     * Get the name of a user given the id
-     * @param id user id
-     * @return the name of the user with the given id
-     */
-    public static String getUserName(String id) {
-        try (Scanner scanner = getUserData()) {
-            while (scanner.hasNext()) {
-                String line = scanner.nextLine();
-                String[] cols = line.split(",");
-                if (cols[0].equals(id)) return cols[1];
-            }
-            return null;
-        }
-    }
-
-    /**
-     * Check if the given id is valid for register
-     * A valid ID should be:
-     * - Not registered
-     * - Not empty
-     * - Not longer than 10 characters
-     * - Not contain any of the following characters: / \ : * ? < > | ,
-     * - Not contain any invalid path characters (e.g., spaces, tabs, etc.)
-     * @param id user id
-     * @return true if the given id is valid, false otherwise
-     */
-    public static boolean isValidID(String id) {
-        try (Scanner scanner = getUserData()) {
-            while (scanner.hasNext()) {
-                String line = scanner.nextLine();
-                String[] cols = line.split(",");
-                if (cols[0].equals(id)) return false;
-            }
-            if (id == null || id.trim().isEmpty()) {
-                return false;
-            }
-            //Basic checks:  Length and disallowed characters
-            if (id.length() > 10) { //Common OS limit, adjust if needed
-                return false;
-            }
-            if (id.contains("/") || id.contains("\\") || id.contains(":") || id.contains("*") ||
-                    id.contains("?") || id.contains("<") || id.contains(">") || id.contains("|")||
-                    id.contains(",")) {
-                return false;
-            }
-            //More robust check using Paths.get (handles OS-specific path limitations):
-            try {
-                Paths.get(id + ".csv"); //Attempt to create a path; exceptions indicate problems
-                return true;
-            } catch (InvalidPathException e) {
-                return false;
-            } catch (Exception e) { //Catch other unexpected exceptions (e.g., security issues)
-                return false;
-            }
-        }
-    }
-
-    /**
-     * Add a line to the users.csv file
-     * @param id user id
-     * @param name user name
-     * @param password user password
-     */
     public static void addUser(String id, String name, String password) {
-        File userfile = new File(REGISTRY_PATH);
-        try (FileWriter writer = new FileWriter(userfile, true)) {
-            String userCsv = id + "," + name + "," + password + "\n";
-            writer.write(userCsv);
+        if (id == null || name == null || password == null
+                || id.contains(",") || name.contains(",") || password.contains(",")) {
+            throw new IllegalArgumentException("User fields must be non-null and cannot contain commas.");
+        }
+        try (FileWriter writer = new FileWriter(registryFile(), true)) {
+            writer.write(id + "," + name + "," + password + System.lineSeparator());
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            throw new RuntimeException("Unable to append user registry", e);
         }
     }
 }
