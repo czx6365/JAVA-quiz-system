@@ -1,0 +1,25 @@
+# Java build outputs
+*.class
+*.jar
+*.war
+*.ear
+out/
+build/
+target/
+
+# IDE metadata
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local runtime data
+assignment1_quizSystem/resources/users.csv
+assignment1_quizSystem/resources/scores/users/
+assignment1_quizSystem/resources/scores/topic/
